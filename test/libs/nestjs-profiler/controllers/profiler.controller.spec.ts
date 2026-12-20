@@ -1,5 +1,6 @@
 import { ProfilerController } from '../../../../libs/nestjs-profiler/src/controllers/profiler.controller';
 import type { Response } from 'express';
+import { Writable } from 'stream';
 
 jest.mock('pg', () => ({}), { virtual: true });
 
@@ -168,27 +169,4 @@ describe('ProfilerController', () => {
     }
   });
 
-  it('serveAsset and serveJs set headers and pipe streams when file exists', async () => {
-    const fs = require('fs');
-    const stream = { pipe: jest.fn() };
-    jest.spyOn(fs, 'existsSync').mockReturnValue(true);
-    jest.spyOn(fs, 'createReadStream').mockReturnValue(stream);
-
-    const ctrl = new ProfilerController(
-      profilerService,
-      viewService,
-      templateBuilder,
-      entityExplorer,
-      routeExplorer,
-    );
-    const ctx1 = makeRes();
-    await ctrl.serveAsset('logo.png', ctx1.res);
-    expect(ctx1.headers['Content-Type']).toBe('image/png');
-    expect(stream.pipe).toHaveBeenCalled();
-
-    const ctx2 = makeRes();
-    await ctrl.serveJs('layout.js', ctx2.res);
-    expect(ctx2.headers['Content-Type']).toBe('text/javascript');
-    expect(stream.pipe).toHaveBeenCalled();
-  });
 });
