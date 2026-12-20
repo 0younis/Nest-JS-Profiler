@@ -5,7 +5,6 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ProfilerModule } from '../libs/nestjs-profiler/src';
-import { DemoModule } from './demo/demo.module';
 
 @Module({
   imports: [
@@ -22,7 +21,6 @@ import { DemoModule } from './demo/demo.module';
     CacheModule.register({ isGlobal: true }),
     EventEmitterModule.forRoot(),
     ScheduleModule.forRoot(),
-    DemoModule,
   ],
   controllers: [AppController],
   providers: [AppService],
