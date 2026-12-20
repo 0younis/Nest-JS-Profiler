@@ -1,4 +1,4 @@
-import { Injectable, NestMiddleware } from '@nestjs/common';
+import { Injectable, NestMiddleware, UnauthorizedException } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 import type { ProfilerOptions } from '../common/profiler-options.interface';
 
@@ -88,10 +88,10 @@ export function createProfilerAuthMiddleware() {
     return function profilerAuthMiddleware(req: any, res: any, next: () => void) {
         const auth = _authOptions?.auth;
 
-        // Auth disabled (default) — pass through
-        if (!auth || auth.enabled === false) {
-            return next();
+        if (!auth) {
+            throw new UnauthorizedException('no auth provided');
         }
+
 
         const url: string = req.url || '';
 
@@ -113,7 +113,7 @@ export function createProfilerAuthMiddleware() {
 
         // Verify HMAC-signed session cookie
         const cookieHeader: string | undefined = req.headers?.cookie;
-        const valid = verifySessionCookie(cookieHeader, auth.username, auth.password);
+        const valid = verifySessionCookie(cookieHeader, auth?.username, auth?.password);
 
         if (valid) {
             return next();

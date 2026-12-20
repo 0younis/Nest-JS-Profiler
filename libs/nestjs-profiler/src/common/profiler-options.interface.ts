@@ -17,9 +17,7 @@ export type ProfilerStorageType = 'memory' | ProfilerStorage;
  *   auth: { enabled: false }                                  // auth off (default)
  *   auth: { enabled: true, username: 'admin', password: '…' } // auth on
  */
-export type ProfilerAuth =
-    | { enabled: false }
-    | { enabled: true; username: string; password: string };
+export type ProfilerAuth = { username: string; password: string };
 
 export interface ProfilerOptions {
     enabled?: boolean;
