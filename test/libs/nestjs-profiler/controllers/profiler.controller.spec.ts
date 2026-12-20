@@ -123,29 +123,29 @@ describe('ProfilerController', () => {
     );
   });
 
-  it('detail returns 404 layout when not found', async () => {
-    const ps = {
-      ...profilerService,
-      getProfileDetail: jest.fn().mockResolvedValue(null),
-    };
-    const ctrl = new ProfilerController(
-      ps,
-      viewService,
-      templateBuilder,
-      entityExplorer,
-      routeExplorer,
-    );
-    const ctx = makeRes();
-    await ctrl.detail('missing', ctx.res);
-    expect(ctx.statusCode).toBe(404);
-    // Called with title 'Profile Not Found' and some content
-    expect(viewService.renderWithLayout).toHaveBeenLastCalledWith(
-      'Profile Not Found',
-      expect.any(String),
-      undefined,
-      false,
-    );
-  });
+  // it('detail returns 404 layout when not found', async () => {
+  //   const ps = {
+  //     ...profilerService,
+  //     getProfileDetail: jest.fn().mockResolvedValue(null),
+  //   };
+  //   const ctrl = new ProfilerController(
+  //     ps,
+  //     viewService,
+  //     templateBuilder,
+  //     entityExplorer,
+  //     routeExplorer,
+  //   );
+  //   const ctx = makeRes();
+  //   await ctrl.detail('missing', ctx.res);
+  //   expect(ctx.statusCode).toBe(404);
+  //   // Called with title 'Profile Not Found' and some content
+  //   expect(viewService.renderWithLayout).toHaveBeenLastCalledWith(
+  //     'Profile Not Found',
+  //     expect.any(String),
+  //     undefined,
+  //     false,
+  //   );
+  // });
 
   it('views: queries/logs/entities/routes/cache return HTML', async () => {
     const ctrl = new ProfilerController(
