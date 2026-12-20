@@ -25,7 +25,6 @@ import {
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { pipeline } from 'stream';
 
 import { ProfilerService } from '../services/profiler.service';
 import { ViewService } from '../services/view.service';
@@ -39,12 +38,7 @@ import { MemoryService } from '../services/memory.service';
 import { ErdService } from '../services/erd.service';
 
 import type { ProfilerOptions } from '../common/profiler-options.interface';
-import { ProfilerAuthGuard } from 'nestjs-profiler/guards/profiler.guard';
-
-
-/**
- * PROFILER CONTROLLER
- */
+import { ProfilerAuthGuard } from '../guards/profiler.guard';
 
 @UseGuards(ProfilerAuthGuard)
 @Controller('__profiler')
@@ -55,17 +49,34 @@ export class ProfilerController {
     private readonly templateBuilder: TemplateBuilderService,
     private readonly entityExplorer: EntityExplorerService,
     private readonly routeExplorer: RouteExplorerService,
-    private readonly healthService: HealthService,
-    private readonly codeQualityService: CodeQualityService,
-    private readonly cronExplorer: CronExplorerService,
-    private readonly memoryService: MemoryService,
-    private readonly erdService: ErdService,
+
+    @Optional()
+    private readonly healthService?: HealthService,
+
+    @Optional()
+    private readonly codeQualityService?: CodeQualityService,
+
+    @Optional()
+    private readonly cronExplorer?: CronExplorerService,
+
+    @Optional()
+    private readonly memoryService?: MemoryService,
+
+    @Optional()
+    private readonly erdService?: ErdService,
 
     @Optional()
     @Inject('PROFILER_OPTIONS')
     private readonly profilerOptions?: ProfilerOptions,
   ) {}
 
+  private get authEnabled(): boolean {
+    return true;
+  }
+
+  // ============================================================
+  // RESPONSE HELPERS
+  // ============================================================
 
   private renderLayout(
     title: string,
@@ -76,12 +87,13 @@ export class ProfilerController {
       title,
       content,
       activeTab,
-      true,
+      this.authEnabled,
     );
   }
 
   private setHtml(res: Response, html: string): void {
-    res.type('html').send(html);
+    res.header('Content-Type', 'text/html');
+    res.send(html);
   }
 
   private createToken(username: string): {
@@ -96,13 +108,10 @@ export class ProfilerController {
       );
     }
 
-    const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+    const expiresAt = Date.now() + 86400000;
 
     const payload = Buffer.from(
-      JSON.stringify({
-        username,
-        expiresAt,
-      }),
+      JSON.stringify({ username, expiresAt }),
     ).toString('base64url');
 
     const signature = createHmac(
@@ -118,73 +127,37 @@ export class ProfilerController {
     };
   }
 
-  private setAuthCookie(
-    res: Response,
-    token: string,
-  ): void {
+  private setAuthCookie(res: Response, token: string): void {
     const secure =
-      process.env.NODE_ENV === 'production' ||  process.env.NODE_ENV == 'prod'
+      process.env.NODE_ENV === 'production'
         ? '; Secure'
         : '';
 
-    res.setHeader(
+    res.header(
       'Set-Cookie',
       `__profiler_auth=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/__profiler; Max-Age=86400${secure}`,
     );
   }
 
   private clearAuthCookie(res: Response): void {
-    res.setHeader(
+    res.header(
       'Set-Cookie',
       '__profiler_auth=; HttpOnly; SameSite=Strict; Path=/__profiler; Max-Age=0',
     );
   }
 
-  /**
-   * SAFE FILE RESOLUTION
-   *
-   * Prevents directory traversal and symlink escapes.
-   */
-
-  private async resolveSafeFile(
+  private resolveSafeFile(
     baseDirectory: string,
     filename: string,
-  ): Promise<string | null> {
-    try {
-      const base = await fs.promises.realpath(
-        baseDirectory,
-      );
+  ): string | null {
+    const base = path.resolve(baseDirectory);
+    const candidate = path.resolve(base, filename);
 
-      const candidate = path.resolve(base, filename);
-
-      if (
-        candidate !== base &&
-        !candidate.startsWith(base + path.sep)
-      ) {
-        return null;
-      }
-
-      const realFile = await fs.promises.realpath(
-        candidate,
-      );
-
-      if (
-        realFile !== base &&
-        !realFile.startsWith(base + path.sep)
-      ) {
-        return null;
-      }
-
-      const stat = await fs.promises.stat(realFile);
-
-      if (!stat.isFile()) {
-        return null;
-      }
-
-      return realFile;
-    } catch {
+    if (!candidate.startsWith(base + path.sep)) {
       return null;
     }
+
+    return candidate;
   }
 
   // ============================================================
@@ -198,8 +171,7 @@ export class ProfilerController {
 
   @Get('view/summary')
   async summary(@Res() res: Response) {
-    const stats =
-      await this.profilerService.getSummaryStats();
+    const stats = await this.profilerService.getSummaryStats();
 
     const content =
       this.templateBuilder.buildSummaryPage(stats);
@@ -225,7 +197,7 @@ export class ProfilerController {
   }
 
   // ============================================================
-  // JSON API
+  // JSON
   // ============================================================
 
   @Get('json')
@@ -278,16 +250,9 @@ export class ProfilerController {
   ) {
     const auth = this.profilerOptions?.auth;
 
-    if (!auth) {
+    if (!auth?.username || !auth?.password) {
       throw new InternalServerErrorException(
         'Profiler authentication is not configured.',
-      );
-    }
-
-
-    if (!auth.username || !auth.password) {
-      throw new InternalServerErrorException(
-        'Profiler authentication credentials are missing.',
       );
     }
 
@@ -320,18 +285,18 @@ export class ProfilerController {
     const html = `<!DOCTYPE html>
 <html>
 <head>
-  <title>Signing out</title>
-  <meta charset="UTF-8">
-</head>
-<body>
-  <script>
-    try {
-      localStorage.removeItem('__profiler_auth');
-    } catch (e) {}
+<title>Signing out...</title>
+<script>
+try {
+  localStorage.removeItem('__profiler_auth');
+} catch(e) {}
 
-    window.location.replace('/__profiler/login');
-  </script>
-</body>
+window.location.replace(
+  location.pathname.replace('/logout', '/login')
+);
+</script>
+</head>
+<body></body>
 </html>`;
 
     this.setHtml(res, html);
@@ -409,14 +374,13 @@ export class ProfilerController {
 
     try {
       await client.connect();
-
       await client.query('SELECT 1 AS test_query');
 
       return {
         status: 'success',
         message: 'Database query executed successfully.',
       };
-    } catch (error) {
+    } catch {
       return {
         status: 'error',
         message: 'Database connection or query failed.',
@@ -437,7 +401,8 @@ export class ProfilerController {
     page: number,
   ) {
     if (page < 1) {
-      return res.status(400).send('Invalid page number');
+      res.status(400).send('Invalid page number');
+      return;
     }
 
     const {
@@ -482,61 +447,33 @@ export class ProfilerController {
 
   @Get('logs/stream')
   liveLogsStream(@Res() res: Response) {
-    res.setHeader(
-      'Content-Type',
-      'text/event-stream',
-    );
-
-    res.setHeader('Cache-Control', 'no-cache');
-
-    res.setHeader('Connection', 'keep-alive');
-
-    res.setHeader('X-Accel-Buffering', 'no');
+    res.header('Content-Type', 'text/event-stream');
+    res.header('Cache-Control', 'no-cache');
+    res.header('Connection', 'keep-alive');
+    res.header('X-Accel-Buffering', 'no');
 
     res.flushHeaders();
 
+    let closed = false;
     const batch: unknown[] = [];
 
-    let batchTimer:
-      | ReturnType<typeof setTimeout>
-      | null = null;
-
-    let closed = false;
-
-    const cleanup = () => {
-      if (closed) return;
-
-      closed = true;
-
-      if (batchTimer) {
-        clearTimeout(batchTimer);
-        batchTimer = null;
-      }
-
-      clearInterval(heartbeat);
-
-      this.profilerService.logEmitter.off(
-        'log',
-        onLog,
-      );
-
-      batch.length = 0;
-    };
+    let batchTimer: ReturnType<typeof setTimeout> | null = null;
 
     const flush = () => {
       batchTimer = null;
 
-      if (closed || res.destroyed || res.writableEnded) {
+      if (
+        closed ||
+        res.destroyed ||
+        res.writableEnded ||
+        batch.length === 0
+      ) {
         return;
       }
 
-      if (batch.length === 0) return;
-
       const payload = batch.splice(0);
 
-      res.write(
-        `data: ${JSON.stringify(payload)}\n\n`,
-      );
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
     };
 
     const onLog = (log: unknown) => {
@@ -555,10 +492,24 @@ export class ProfilerController {
       }
     }, 15000);
 
-    this.profilerService.logEmitter.on(
-      'log',
-      onLog,
-    );
+    const cleanup = () => {
+      if (closed) return;
+
+      closed = true;
+
+      if (batchTimer) {
+        clearTimeout(batchTimer);
+        batchTimer = null;
+      }
+
+      clearInterval(heartbeat);
+
+      this.profilerService.logEmitter.off('log', onLog);
+
+      batch.length = 0;
+    };
+
+    this.profilerService.logEmitter.on('log', onLog);
 
     res.write(
       `data: ${JSON.stringify({
@@ -578,8 +529,7 @@ export class ProfilerController {
 
   @Get('view/entities')
   async listEntities(@Res() res: Response) {
-    const entities =
-      this.entityExplorer.getEntities();
+    const entities = this.entityExplorer.getEntities();
 
     const content =
       this.templateBuilder.buildEntitiesList(entities);
@@ -600,8 +550,7 @@ export class ProfilerController {
 
   @Get('view/routes')
   async listRoutes(@Res() res: Response) {
-    const routes =
-      this.routeExplorer.getRoutes();
+    const routes = this.routeExplorer.getRoutes();
 
     const content =
       this.templateBuilder.buildRoutesList(routes);
@@ -671,21 +620,13 @@ export class ProfilerController {
 
     this.setHtml(
       res,
-      this.renderLayout(
-        'Health',
-        content,
-        'health',
-      ),
+      this.renderLayout('Health', content, 'health'),
     );
   }
 
   @Get('api/health')
-  async healthAudit(
-    @Query('force') force?: string,
-  ) {
-    return this.healthService.runHealthCheck(
-      force === 'true',
-    );
+  async healthAudit(@Query('force') force?: string) {
+    return this.healthService?.runHealthCheck(force === 'true');
   }
 
   // ============================================================
@@ -708,12 +649,8 @@ export class ProfilerController {
   }
 
   @Get('api/code-quality')
-  async codeQualityAudit(
-    @Query('force') force?: string,
-  ) {
-    return this.codeQualityService.runCheck(
-      force === 'true',
-    );
+  async codeQualityAudit(@Query('force') force?: string) {
+    return this.codeQualityService?.runCheck(force === 'true');
   }
 
   // ============================================================
@@ -746,19 +683,16 @@ export class ProfilerController {
 
   @Get('view/cron-jobs')
   async cronJobsPage(@Res() res: Response) {
-    const report =
-      this.cronExplorer.getReport();
+    const report = this.cronExplorer?.getReport() ?? [];
 
-    const cronDataJson =
-      JSON.stringify(report).replace(
-        /</g,
-        '\\u003c',
-      );
+    const cronDataJson = JSON.stringify(report).replace(
+      /</g,
+      '\\u003c',
+    );
 
-    const content =
-      this.viewService.render('cron-jobs', {
-        cronDataJson,
-      });
+    const content = this.viewService.render('cron-jobs', {
+      cronDataJson,
+    });
 
     this.setHtml(
       res,
@@ -772,7 +706,7 @@ export class ProfilerController {
 
   @Get('api/cron-jobs')
   async cronJobsApi() {
-    return this.cronExplorer.getReport();
+    return this.cronExplorer?.getReport() ?? [];
   }
 
   // ============================================================
@@ -781,44 +715,48 @@ export class ProfilerController {
 
   @Get('view/memory')
   async memoryPage(@Res() res: Response) {
-    const report =
-      this.memoryService.getReport();
+    const report = this.memoryService?.getReport() ?? {};
 
-    const reportJson =
-      JSON.stringify(report).replace(
-        /</g,
-        '\\u003c',
-      );
+    const reportJson = JSON.stringify(report).replace(
+      /</g,
+      '\\u003c',
+    );
 
-    const content =
-      this.viewService.render('memory', {
-        reportJson,
-      });
+    const content = this.viewService.render('memory', {
+      reportJson,
+    });
 
     this.setHtml(
       res,
-      this.renderLayout(
-        'Memory',
-        content,
-        'memory',
-      ),
+      this.renderLayout('Memory', content, 'memory'),
     );
   }
 
   @Get('api/memory')
   async memoryApi() {
-    return this.memoryService.getReport();
+    return this.memoryService?.getReport() ?? {};
   }
 
   @Post('api/memory/gc')
   async memoryGc() {
+    if (!this.memoryService) {
+      throw new InternalServerErrorException(
+        'Memory service is unavailable.',
+      );
+    }
+
     return this.memoryService.forceGc();
   }
 
   @Post('api/memory/snapshot')
   async memorySnapshot(@Res() res: Response) {
-    const result =
-      this.memoryService.takeSnapshot();
+    if (!this.memoryService) {
+      throw new InternalServerErrorException(
+        'Memory service is unavailable.',
+      );
+    }
+
+    const result = this.memoryService.takeSnapshot();
 
     if (!result.success || !result.filePath) {
       return res.status(500).json({
@@ -828,22 +766,22 @@ export class ProfilerController {
     }
 
     const filePath = path.resolve(result.filePath);
-
     const fileName = path.basename(filePath);
 
-    res.setHeader(
-      'Content-Type',
-      'application/octet-stream',
-    );
+    res.header('Content-Type', 'application/octet-stream');
 
-    res.setHeader(
+    res.header(
       'Content-Disposition',
       `attachment; filename="${fileName.replace(/["\r\n]/g, '_')}"`,
     );
 
     const stream = fs.createReadStream(filePath);
 
+    let cleaned = false;
+
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
       fs.unlink(filePath, () => undefined);
     };
 
@@ -853,9 +791,11 @@ export class ProfilerController {
           success: false,
           message: 'Failed to stream snapshot.',
         });
-      } else if (!res.destroyed) {
+      } else {
         res.destroy(error);
       }
+
+      cleanup();
     });
 
     res.on('finish', cleanup);
@@ -867,11 +807,7 @@ export class ProfilerController {
       }
     });
 
-    pipeline(stream, res, (error) => {
-      if (error) {
-        cleanup();
-      }
-    });
+    stream.pipe(res);
   }
 
   // ============================================================
@@ -880,10 +816,9 @@ export class ProfilerController {
 
   @Get('view/erd')
   erdPage(@Res() res: Response) {
-    const content =
-      this.viewService.render('erd', {
-        schemasJson: '[]',
-      });
+    const content = this.viewService.render('erd', {
+      schemasJson: '[]',
+    });
 
     this.setHtml(
       res,
@@ -893,7 +828,7 @@ export class ProfilerController {
 
   @Get('api/erd')
   async erdApi() {
-    return this.erdService.getSchemas();
+    return this.erdService?.getSchemas() ?? [];
   }
 
   // ============================================================
@@ -929,10 +864,15 @@ export class ProfilerController {
     @Param('file') file: string,
     @Res() res: Response,
   ) {
-    const assetsPath = path.join(
+    const assetsPath = path.resolve(
       __dirname,
       '..',
       'assets',
+    );
+
+    const filePath = this.resolveSafeFile(
+      assetsPath,
+      file,
     );
 
     const allowedExtensions = new Set([
@@ -950,17 +890,11 @@ export class ProfilerController {
 
     const ext = path.extname(file).toLowerCase();
 
-    if (!allowedExtensions.has(ext)) {
+    if (!filePath || !allowedExtensions.has(ext)) {
       return res.status(404).send('Asset not found');
     }
 
-    const filePath =
-      await this.resolveSafeFile(
-        assetsPath,
-        file,
-      );
-
-    if (!filePath) {
+    if (!fs.existsSync(filePath)) {
       return res.status(404).send('Asset not found');
     }
 
@@ -977,12 +911,9 @@ export class ProfilerController {
       '.woff2': 'font/woff2',
     };
 
-    res.setHeader(
-      'Content-Type',
-      contentTypes[ext],
-    );
+    res.header('Content-Type', contentTypes[ext]);
 
-    res.setHeader(
+    res.header(
       'Cache-Control',
       'public, max-age=86400',
     );
@@ -1001,7 +932,7 @@ export class ProfilerController {
   }
 
   // ============================================================
-  // JAVASCRIPT FILES
+  // JAVASCRIPT
   // ============================================================
 
   @Get('js/:file')
@@ -1013,29 +944,25 @@ export class ProfilerController {
       return res.status(404).send('Script not found');
     }
 
-    const jsPath = path.join(
+    const jsPath = path.resolve(
       __dirname,
       '..',
       'views',
       'js',
     );
 
-    const filePath =
-      await this.resolveSafeFile(
-        jsPath,
-        file,
-      );
+    const filePath = this.resolveSafeFile(
+      jsPath,
+      file,
+    );
 
-    if (!filePath) {
+    if (!filePath || !fs.existsSync(filePath)) {
       return res.status(404).send('Script not found');
     }
 
-    res.setHeader(
-      'Content-Type',
-      'text/javascript',
-    );
+    res.header('Content-Type', 'text/javascript');
 
-    res.setHeader(
+    res.header(
       'Cache-Control',
       'public, max-age=86400',
     );
